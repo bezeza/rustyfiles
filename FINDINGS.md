@@ -83,4 +83,12 @@
 
 Третій прохід (продакшн-частина прочитана, знахідок немає): `panel.rs`, `size_live.rs`, `grow.rs`, `preview.rs`, `startpage.rs` (межі `clamp`, `Vec`-зрізи, таймери та черги). `band_backdrop.rs`: буфери пікселів і блокування `WINDOWS` (без вкладених захоплень). `system.rs`: ABM-повідомлення, `apply_other_bands`, `other_bar_proc`.
 
-Ще не переглянуто: решта `system.rs` (`run`, `wndproc` крім перевірених частин), `band_backdrop.rs` (малювання глас-шару), `rf-app/src/dock` (UI).
+Ще не переглянуто: решта `system.rs` (`run`, `wndproc` крім перевірених частин), `band_backdrop.rs` (малювання глас-шару).
+
+### Аудит `rf-app/src/dock` (UI)
+Пройдено шаблонами по всьому `rf-app/src/dock`: `unwrap`/`expect`, `len() - …`, індексація з арифметикою, `as u32`/`as usize`, `unsafe`, `from_raw`, кеші за назвою. Без знахідок: `docks[0]` у `host.rs` (головний док ніколи не видаляється), `kinds[pinned+gap..]` у `reorder.rs` (зрізи в межах), `frames[row+col]` у `start_button.rs` (`DIAGONALS = 3`), `day.len() - AGENDA_LINES` у `cal_view.rs` (під `if`), `screens[0]` у `control_centre.rs` (після перевірки на порожній), `icons.rs` `len() - limit` (під `if`), `bgra.len() - bgra.len() % 4` у `tray_feed.rs`, ділення в тесті `tray_feed.rs`.
+
+Виправлено (`crates/rf-app/src/dock/start.rs`):
+- `free_link_path`: коли всі імена `Назва (n).lnk` до 999 зайняті, функція повертала вже існуючий `Назва.lnk`, і `fs::copy` перезаписував ярлик користувача на робочому столі. Тепер повертає `None`, і копію не робимо. Тест: `dock::start::tests::a_desktop_shortcut_never_goes_over_an_existing_one`.
+
+Не виправлено (відомо): між `exists()` і `fs::copy` є вікно гонки, якщо інша програма створить той самий файл у ту мить. Практично безпечно для ярлика на робочому столі.

@@ -137,13 +137,14 @@ pub(super) fn app_link_cache() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-app-links")
 }
 
-/// `<dir>\<name>.lnk`, or `<name> (2).lnk` and so on when that is taken: a new shortcut never replaces a file. Reads the disk.
-fn free_link_path(dir: &std::path::Path, name: &str) -> PathBuf {
+/// `<dir>\<name>.lnk`, or `<name> (2).lnk` and so on when that is taken: a new shortcut never replaces a file. `None` when all of those
+/// are taken (the copy is then not made, rather than written over the last one). Reads the disk.
+fn free_link_path(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     let first = dir.join(format!("{name}.lnk"));
     if !first.exists() {
-        return first;
+        return Some(first);
     }
-    (2..1000).map(|n| dir.join(format!("{name} ({n}).lnk"))).find(|p| !p.exists()).unwrap_or(first)
+    (2..1000).map(|n| dir.join(format!("{name} ({n}).lnk"))).find(|p| !p.exists())
 }
 
 impl AppMenu {
@@ -1079,7 +1080,7 @@ impl StartView {
             let made = rf_win::sta::call(Duration::from_secs(15), move || {
                 let link = rf_win::dock::startdrag::link_for(&app, &app_link_cache())?;
                 let desktop = rf_win::desktop::items::user_desktop_dir()?;
-                let to = free_link_path(&desktop, &rf_win::dock::startdrag::link_file_name(&app.name, &app.id));
+                let to = free_link_path(&desktop, &rf_win::dock::startdrag::link_file_name(&app.name, &app.id))?;
                 std::fs::copy(&link, &to).ok().map(|_| to)
             });
             if made.flatten().is_none() {
@@ -2345,6 +2346,22 @@ mod tests {
         assert!(auto_start_due(None, now));
         assert!(!auto_start_due(Some(now), now + Duration::from_secs(5)));
         assert!(auto_start_due(Some(now), now + AUTO_START_EVERY));
+    }
+
+    /// A desktop shortcut that finds every name taken is not made at all: the copy never goes over a file that is there.
+    #[test]
+    fn a_desktop_shortcut_never_goes_over_an_existing_one() {
+        let dir = std::env::temp_dir().join(format!("rf_free_link_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::free_link_path(&dir, "Paint"), Some(dir.join("Paint.lnk")));
+        std::fs::write(dir.join("Paint.lnk"), b"a").unwrap();
+        assert_eq!(super::free_link_path(&dir, "Paint"), Some(dir.join("Paint (2).lnk")));
+        for n in 2..1000 {
+            std::fs::write(dir.join(format!("Paint ({n}).lnk")), b"a").unwrap();
+        }
+        assert_eq!(super::free_link_path(&dir, "Paint"), None, "every name is taken: no copy, rather than a copy over the last one");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn menu(location: Option<&str>) -> AppMenu {
