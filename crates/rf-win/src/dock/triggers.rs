@@ -118,17 +118,27 @@ pub fn notification_center() -> bool {
 /// Open-Shell Menu's `StartMenu.exe`: the install folder its installer recorded (`HKLM\SOFTWARE\OpenShell\OpenShell`, value `Path`),
 /// else the default `%ProgramFiles%\Open-Shell`. None when neither has a `StartMenu.exe`.
 pub fn openshell_exe() -> Option<std::path::PathBuf> {
-    let recorded = windows_registry::LOCAL_MACHINE
-        .open(r"SOFTWARE\OpenShell\OpenShell")
-        .and_then(|k| k.get_string("Path"))
-        .ok()
-        .map(|p| std::path::PathBuf::from(p.trim()).join("StartMenu.exe"));
-    if let Some(exe) = recorded.filter(|e| e.is_file()) {
-        return Some(exe);
+    let recorded = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\OpenShell\OpenShell").and_then(|k| k.get_string("Path")).ok();
+    let program_files = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from);
+    find_openshell_exe(recorded.as_deref(), program_files.as_deref())
+}
+
+/// The lookup of [`openshell_exe`], with its inputs as arguments: the folder the installer recorded first, then
+/// `<program_files>\Open-Shell`. A folder counts only if its `StartMenu.exe` is there.
+pub fn find_openshell_exe(recorded: Option<&str>, program_files: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = recorded.map(str::trim).filter(|d| !d.is_empty()) {
+        let exe = std::path::PathBuf::from(dir).join("StartMenu.exe");
+        if exe.is_file() {
+            return Some(exe);
+        }
     }
-    let base = std::env::var_os("ProgramFiles")?;
-    let exe = std::path::PathBuf::from(base).join("Open-Shell").join("StartMenu.exe");
+    let exe = program_files?.join("Open-Shell").join("StartMenu.exe");
     exe.is_file().then_some(exe)
+}
+
+/// Whether the dock hands the click or the Windows key to Open-Shell: it must be installed (`exe`) and its hook running.
+pub fn should_open_openshell(exe: Option<&std::path::Path>, running: bool) -> bool {
+    exe.is_some() && running
 }
 
 /// Whether a running Open-Shell Menu has its hook window (class `OpenShellMenu.CStartHookWindow`, created by its hook in Explorer).
@@ -142,11 +152,11 @@ pub fn openshell_running() -> bool {
 /// Opens Open-Shell Menu's own menu (`StartMenu.exe -toggle`) when it is installed and running. False: not installed, not running,
 /// or the command could not start; then the caller keeps its own behaviour.
 pub fn openshell_toggle() -> bool {
-    let Some(exe) = openshell_exe() else { return false };
-    if !openshell_running() {
+    let exe = openshell_exe();
+    if !should_open_openshell(exe.as_deref(), exe.is_some() && openshell_running()) {
         return false;
     }
-    std::process::Command::new(exe).arg("-toggle").spawn().is_ok()
+    exe.is_some_and(|exe| std::process::Command::new(exe).arg("-toggle").spawn().is_ok())
 }
 
 #[cfg(test)]
@@ -193,5 +203,98 @@ mod tests {
         // `send` refuses before it touches the input stream, so this is safe to run
         assert!(!send(&[]));
         assert!(!send(&[k(VK_LWIN, false)]));
+    }
+
+    /// A fresh folder under the temp folder, removed when the test ends (even when it fails).
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rf-openshell-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+        /// A folder with a `StartMenu.exe` in it, as an installed Open-Shell has.
+        fn install(&self, rel: &str) -> std::path::PathBuf {
+            let dir = self.0.join(rel);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("StartMenu.exe"), b"exe").unwrap();
+            dir
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn openshell_is_found_in_the_folder_its_installer_recorded() {
+        let t = TempDir::new("recorded");
+        let recorded = t.install("custom");
+        let found = find_openshell_exe(Some(recorded.to_str().unwrap()), None);
+        assert_eq!(found, Some(recorded.join("StartMenu.exe")));
+    }
+
+    #[test]
+    fn the_recorded_folder_wins_over_the_default_one() {
+        let t = TempDir::new("both");
+        let recorded = t.install("custom");
+        let pf = t.0.join("pf");
+        std::fs::create_dir_all(pf.join("Open-Shell")).unwrap();
+        std::fs::write(pf.join("Open-Shell").join("StartMenu.exe"), b"exe").unwrap();
+        // (both exist: the installer's record is the one used)
+        let found = find_openshell_exe(Some(recorded.to_str().unwrap()), Some(&pf));
+        assert_eq!(found, Some(recorded.join("StartMenu.exe")));
+    }
+
+    #[test]
+    fn with_no_recorded_folder_the_default_program_files_folder_is_used() {
+        let t = TempDir::new("default");
+        let pf = t.0.join("pf");
+        std::fs::create_dir_all(pf.join("Open-Shell")).unwrap();
+        std::fs::write(pf.join("Open-Shell").join("StartMenu.exe"), b"exe").unwrap();
+        assert_eq!(find_openshell_exe(None, Some(&pf)), Some(pf.join("Open-Shell").join("StartMenu.exe")));
+        assert_eq!(find_openshell_exe(Some("   "), Some(&pf)), Some(pf.join("Open-Shell").join("StartMenu.exe")), "a blank record is no record");
+    }
+
+    #[test]
+    fn a_recorded_folder_without_the_program_falls_back_to_the_default() {
+        let t = TempDir::new("stale");
+        let stale = t.0.join("moved-away");
+        let pf = t.0.join("pf");
+        std::fs::create_dir_all(pf.join("Open-Shell")).unwrap();
+        std::fs::write(pf.join("Open-Shell").join("StartMenu.exe"), b"exe").unwrap();
+        assert_eq!(find_openshell_exe(Some(stale.to_str().unwrap()), Some(&pf)), Some(pf.join("Open-Shell").join("StartMenu.exe")));
+    }
+
+    #[test]
+    fn no_open_shell_anywhere_finds_nothing() {
+        let t = TempDir::new("none");
+        let pf = t.0.join("pf");
+        std::fs::create_dir_all(&pf).unwrap();
+        assert_eq!(find_openshell_exe(None, Some(&pf)), None);
+        assert_eq!(find_openshell_exe(Some(t.0.join("nowhere").to_str().unwrap()), None), None);
+        assert_eq!(find_openshell_exe(None, None), None, "no Program Files folder is known");
+    }
+
+    #[test]
+    fn a_folder_without_start_menu_exe_is_not_open_shell() {
+        let t = TempDir::new("wrongfile");
+        let dir = t.0.join("dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Other.exe"), b"exe").unwrap();
+        assert_eq!(find_openshell_exe(Some(dir.to_str().unwrap()), None), None);
+    }
+
+    #[test]
+    fn the_dock_hands_over_only_when_open_shell_is_installed_and_running() {
+        let exe = std::path::Path::new("C:\\Program Files\\Open-Shell\\StartMenu.exe");
+        assert!(should_open_openshell(Some(exe), true));
+        assert!(!should_open_openshell(Some(exe), false), "installed but not running: keep our own Start");
+        assert!(!should_open_openshell(None, true), "running without a file to start: keep our own Start");
+        assert!(!should_open_openshell(None, false));
     }
 }

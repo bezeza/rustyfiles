@@ -206,35 +206,38 @@ mod tests {
     /// and the PDF's text pages come out as one picture each.
     #[test]
     fn our_pdf_is_drawn_by_windows_and_split_into_page_pictures() {
-        let dir = temp("pdf");
-        let mut md = String::from("# Merhaba dünya ÇŞĞİ\n\n");
-        for i in 0..60 {
-            md.push_str(&format!("Satır {i}: Pijamalı hasta yağız şoföre çabucak güvendi. **kalın** *eğik* `kod`\n\n"));
-        }
-        let md_path = dir.join("rapor.md");
-        std::fs::write(&md_path, md).unwrap();
-        let made = rf_convert::convert_document_file(&md_path, rf_convert::DocFormat::Pdf).unwrap();
-        let pdf_path = made.files[0].clone();
-        assert_eq!(pdf_path, dir.join("rapor.pdf"));
-        let pdf = crate::look::pdf::Pdf::open(&pdf_path, None).unwrap();
-        assert!(pdf.page_count() >= 2, "{} pages", pdf.page_count());
-        let img = pdf.render(0, 600).unwrap();
-        let dark = img.data.chunks_exact(4).filter(|p| p[0] < 100 && p[1] < 100 && p[2] < 100).count();
-        let white = img.data.chunks_exact(4).filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240).count();
-        assert!(dark > 500, "text is drawn: {dark} dark pixels");
-        assert!(white > img.data.len() / 4 / 2, "the page is mostly white");
-        drop(pdf);
-        let out = pdf_pages(&[pdf_path.clone()], PictureFormat::Png, &PictureOptions::default(), 100, &AtomicBool::new(false), &|_, _, _| {});
-        let files = out[0].result.as_ref().unwrap();
-        assert!(files.len() >= 2 && files[0] == dir.join("rapor-01.png"), "{files:?}");
-        let first = image::open(&files[0]).unwrap();
-        assert_eq!((first.width(), first.height()), (827, 1170), "A4 at 100 dpi");
-        // a PDF that is none is an error for it alone
-        let bad = dir.join("bad.pdf");
-        std::fs::write(&bad, b"%PDF-1.4 broken").unwrap();
-        let out = pdf_pages(&[bad, pdf_path], PictureFormat::Jpeg, &PictureOptions::default(), 72, &AtomicBool::new(false), &|_, _, _| {});
-        assert!(out[0].result.is_err() && out[1].result.is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
+        // (the PDF engine is used: the test runs in a child process that ends as rustyfiles does, see `in_pdf_child`)
+        crate::look::pdf::in_pdf_child("convert_documents::tests::our_pdf_is_drawn_by_windows_and_split_into_page_pictures", || {
+            let dir = temp("pdf");
+            let mut md = String::from("# Merhaba dünya ÇŞĞİ\n\n");
+            for i in 0..60 {
+                md.push_str(&format!("Satır {i}: Pijamalı hasta yağız şoföre çabucak güvendi. **kalın** *eğik* `kod`\n\n"));
+            }
+            let md_path = dir.join("rapor.md");
+            std::fs::write(&md_path, md).unwrap();
+            let made = rf_convert::convert_document_file(&md_path, rf_convert::DocFormat::Pdf).unwrap();
+            let pdf_path = made.files[0].clone();
+            assert_eq!(pdf_path, dir.join("rapor.pdf"));
+            let pdf = crate::look::pdf::Pdf::open(&pdf_path, None).unwrap();
+            assert!(pdf.page_count() >= 2, "{} pages", pdf.page_count());
+            let img = pdf.render(0, 600).unwrap();
+            let dark = img.data.chunks_exact(4).filter(|p| p[0] < 100 && p[1] < 100 && p[2] < 100).count();
+            let white = img.data.chunks_exact(4).filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240).count();
+            assert!(dark > 500, "text is drawn: {dark} dark pixels");
+            assert!(white > img.data.len() / 4 / 2, "the page is mostly white");
+            drop(pdf);
+            let out = pdf_pages(&[pdf_path.clone()], PictureFormat::Png, &PictureOptions::default(), 100, &AtomicBool::new(false), &|_, _, _| {});
+            let files = out[0].result.as_ref().unwrap();
+            assert!(files.len() >= 2 && files[0] == dir.join("rapor-01.png"), "{files:?}");
+            let first = image::open(&files[0]).unwrap();
+            assert_eq!((first.width(), first.height()), (827, 1170), "A4 at 100 dpi");
+            // a PDF that is none is an error for it alone
+            let bad = dir.join("bad.pdf");
+            std::fs::write(&bad, b"%PDF-1.4 broken").unwrap();
+            let out = pdf_pages(&[bad, pdf_path], PictureFormat::Jpeg, &PictureOptions::default(), 72, &AtomicBool::new(false), &|_, _, _| {});
+            assert!(out[0].result.is_err() && out[1].result.is_ok());
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Issue 3407: 600 dpi gives an A4 page its 4961 px, not the 4096 the screen's renderer stops at; what is more than a picture may
@@ -260,42 +263,46 @@ mod tests {
     /// The same through Windows' engine: a PDF page exported at 600 dpi is more than 4096 px wide.
     #[test]
     fn a_page_exported_at_600_dpi_is_wider_than_the_screens_limit() {
-        let dir = temp("pdf600");
-        let md_path = dir.join("page.md");
-        std::fs::write(&md_path, "# Fine lines\n\nSmall labels on a technical drawing.\n").unwrap();
-        let made = rf_convert::convert_document_file(&md_path, rf_convert::DocFormat::Pdf).unwrap();
-        let out = pdf_pages(&[made.files[0].clone()], PictureFormat::Png, &PictureOptions::default(), 600, &AtomicBool::new(false), &|_, _, _| {});
-        let files = out[0].result.as_ref().unwrap();
-        let first = image::open(&files[0]).unwrap();
-        assert!(first.width() > crate::look::pdf::MAX_WIDTH && (4955..=4967).contains(&first.width()), "{} px wide", first.width());
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::look::pdf::in_pdf_child("convert_documents::tests::a_page_exported_at_600_dpi_is_wider_than_the_screens_limit", || {
+            let dir = temp("pdf600");
+            let md_path = dir.join("page.md");
+            std::fs::write(&md_path, "# Fine lines\n\nSmall labels on a technical drawing.\n").unwrap();
+            let made = rf_convert::convert_document_file(&md_path, rf_convert::DocFormat::Pdf).unwrap();
+            let out = pdf_pages(&[made.files[0].clone()], PictureFormat::Png, &PictureOptions::default(), 600, &AtomicBool::new(false), &|_, _, _| {});
+            let files = out[0].result.as_ref().unwrap();
+            let first = image::open(&files[0]).unwrap();
+            assert!(first.width() > crate::look::pdf::MAX_WIDTH && (4955..=4967).contains(&first.width()), "{} px wide", first.width());
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
     fn pictures_become_one_pdf_in_name_order_or_one_each() {
-        let dir = temp("pics");
-        let mut files = Vec::new();
-        for (from, to) in [("look/a.png", "img10.png"), ("look/a.jpg", "img2.jpg"), ("look/a.gif", "img1.gif")] {
-            let p = dir.join(to);
-            std::fs::copy(data(from), &p).unwrap();
-            files.push(p);
-        }
-        let broken = dir.join("img3.png");
-        std::fs::write(&broken, b"not a picture").unwrap();
-        files.push(broken.clone());
-        let made = pictures_to_pdf(&files, &PictureOptions::default(), &AtomicBool::new(false), &|_, _, _| {}).unwrap().unwrap();
-        assert_eq!(made.pages, 3);
-        assert_eq!(made.skipped.len(), 1);
-        assert_eq!(made.skipped[0].0, broken);
-        assert!(made.path.file_name().unwrap().to_string_lossy().ends_with(".pdf"));
-        let pdf = crate::look::pdf::Pdf::open(&made.path, None).unwrap();
-        assert_eq!(pdf.page_count(), 3);
-        let img = pdf.render(0, 200).unwrap();
-        assert!(img.data.chunks_exact(4).any(|p| p[0] < 250 || p[1] < 250), "the picture is drawn");
-        drop(pdf);
-        let each = pictures_to_pdfs(&files[..2], &PictureOptions::default(), &AtomicBool::new(false), &|_, _, _| {});
-        assert_eq!(each.len(), 2);
-        assert_eq!(each[0].result.as_ref().unwrap(), &dir.join("img10.pdf"));
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::look::pdf::in_pdf_child("convert_documents::tests::pictures_become_one_pdf_in_name_order_or_one_each", || {
+            let dir = temp("pics");
+            let mut files = Vec::new();
+            for (from, to) in [("look/a.png", "img10.png"), ("look/a.jpg", "img2.jpg"), ("look/a.gif", "img1.gif")] {
+                let p = dir.join(to);
+                std::fs::copy(data(from), &p).unwrap();
+                files.push(p);
+            }
+            let broken = dir.join("img3.png");
+            std::fs::write(&broken, b"not a picture").unwrap();
+            files.push(broken.clone());
+            let made = pictures_to_pdf(&files, &PictureOptions::default(), &AtomicBool::new(false), &|_, _, _| {}).unwrap().unwrap();
+            assert_eq!(made.pages, 3);
+            assert_eq!(made.skipped.len(), 1);
+            assert_eq!(made.skipped[0].0, broken);
+            assert!(made.path.file_name().unwrap().to_string_lossy().ends_with(".pdf"));
+            let pdf = crate::look::pdf::Pdf::open(&made.path, None).unwrap();
+            assert_eq!(pdf.page_count(), 3);
+            let img = pdf.render(0, 200).unwrap();
+            assert!(img.data.chunks_exact(4).any(|p| p[0] < 250 || p[1] < 250), "the picture is drawn");
+            drop(pdf);
+            let each = pictures_to_pdfs(&files[..2], &PictureOptions::default(), &AtomicBool::new(false), &|_, _, _| {});
+            assert_eq!(each.len(), 2);
+            assert_eq!(each[0].result.as_ref().unwrap(), &dir.join("img10.pdf"));
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 }

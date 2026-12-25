@@ -86,6 +86,37 @@ pub fn end_process_after_use(code: i32) {
     }
 }
 
+/// Set in the child process that [`in_pdf_child`] starts.
+#[cfg(test)]
+const PDF_CHILD_VAR: &str = "RUSTYFILES_PDF_CHILD";
+
+/// Runs a test that draws PDF pages in a child process of this test binary, and passes when the child exits with 0.
+///
+/// WHY: the test runner ends with its own exit, which unloads the PDF engine while the process ends, and that crashed the test binary
+/// (access violation after every test had passed; the program avoids it with [`end_process_after_use`]). So in the child, `body` runs
+/// and then the process ends with [`end_process_after_use`], as rustyfiles does. The child is this binary run with `--exact` on `name`
+/// (the full test path). A failing `body` makes the child end with a failure, which fails the parent too.
+#[cfg(test)]
+pub(crate) fn in_pdf_child(name: &str, body: fn()) {
+    if std::env::var_os(PDF_CHILD_VAR).is_some() {
+        body();
+        end_process_after_use(0);
+        std::process::exit(0);
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(PDF_CHILD_VAR, "1")
+        .output()
+        .expect("start the child process");
+    assert!(
+        out.status.success(),
+        "{name}: the child process ended with {:?}\n{}\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 impl Pdf {
     pub fn open(path: &Path, password: Option<&str>) -> anyhow::Result<Pdf> {
         ensure_apartment();
@@ -233,28 +264,32 @@ mod tests {
     /// The preview pane shows whatever file is selected: that file must still be renamed and deleted while it is shown.
     #[test]
     fn an_open_pdf_does_not_hold_its_file() {
-        let dir = std::env::temp_dir().join(format!("rf-pdf-hold-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (dir.join("a.pdf"), dir.join("b.pdf"));
-        tiny_pdf(&a);
-        let pdf = Pdf::open(&a, None).unwrap();
-        std::fs::rename(&a, &b).expect("rename while it is open");
-        std::fs::remove_file(&b).expect("delete while it is open");
-        assert!(pdf.render(0, 100).is_ok(), "and it can still be drawn");
-        let _ = std::fs::remove_dir_all(&dir);
+        in_pdf_child("look::pdf::tests::an_open_pdf_does_not_hold_its_file", || {
+            let dir = std::env::temp_dir().join(format!("rf-pdf-hold-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (a, b) = (dir.join("a.pdf"), dir.join("b.pdf"));
+            tiny_pdf(&a);
+            let pdf = Pdf::open(&a, None).unwrap();
+            std::fs::rename(&a, &b).expect("rename while it is open");
+            std::fs::remove_file(&b).expect("delete while it is open");
+            assert!(pdf.render(0, 100).is_ok(), "and it can still be drawn");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Opens and draws the first page of each file named in RF_PDFS (parted by `|`), with the time each step takes.
     #[test]
     #[ignore]
     fn time_first_page() {
-        for f in std::env::var("RF_PDFS").unwrap().split('|') {
-            let t = std::time::Instant::now();
-            let pdf = Pdf::open(Path::new(f), None).unwrap();
-            let opened = t.elapsed();
-            pdf.render(0, 1024).unwrap();
-            println!("{} KB, {} pages, opened in {opened:?}, first page after {:?}", std::fs::metadata(f).unwrap().len() / 1024, pdf.page_count(), t.elapsed());
-        }
+        in_pdf_child("look::pdf::tests::time_first_page", || {
+            for f in std::env::var("RF_PDFS").unwrap().split('|') {
+                let t = std::time::Instant::now();
+                let pdf = Pdf::open(Path::new(f), None).unwrap();
+                let opened = t.elapsed();
+                pdf.render(0, 1024).unwrap();
+                println!("{} KB, {} pages, opened in {opened:?}, first page after {:?}", std::fs::metadata(f).unwrap().len() / 1024, pdf.page_count(), t.elapsed());
+            }
+        });
     }
 
     /// A one-page PDF, 200 x 100 pt, with a filled rectangle.
@@ -283,25 +318,27 @@ mod tests {
 
     #[test]
     fn renders_a_page() {
-        let p = std::env::temp_dir().join(format!("rf-pdf-{}.pdf", std::process::id()));
-        tiny_pdf(&p);
-        let pdf = Pdf::open(&p, None).unwrap();
-        assert_eq!(pdf.page_count(), 1);
-        let (w, h) = pdf.page_size(0).unwrap();
-        // 200 x 100 pt = 266.7 x 133.3 DIP
-        assert!((w - 266.7).abs() < 1.0 && (h - 133.3).abs() < 1.0, "{w} x {h}");
-        let img = pdf.render(0, 400).unwrap();
-        assert_eq!((img.width, img.height), (400, 200));
-        // the middle is the blue rectangle (BGRA), a corner is white
-        let at = |x: u32, y: u32| &img.data[((y * img.width + x) * 4) as usize..][..3];
-        assert_eq!(at(200, 100), &[255, 0, 0]);
-        assert_eq!(at(2, 2), &[255, 255, 255]);
-        let _ = std::fs::remove_file(&p);
-        let bad = std::env::temp_dir().join(format!("rf-pdf-bad-{}.pdf", std::process::id()));
-        std::fs::write(&bad, b"%PDF-1.4 bozuk").unwrap();
-        let e = Pdf::open(&bad, None).err().unwrap();
-        assert_eq!(e.downcast_ref::<PdfError>(), Some(&PdfError::Unreadable));
-        let _ = std::fs::remove_file(&bad);
+        in_pdf_child("look::pdf::tests::renders_a_page", || {
+            let p = std::env::temp_dir().join(format!("rf-pdf-{}.pdf", std::process::id()));
+            tiny_pdf(&p);
+            let pdf = Pdf::open(&p, None).unwrap();
+            assert_eq!(pdf.page_count(), 1);
+            let (w, h) = pdf.page_size(0).unwrap();
+            // 200 x 100 pt = 266.7 x 133.3 DIP
+            assert!((w - 266.7).abs() < 1.0 && (h - 133.3).abs() < 1.0, "{w} x {h}");
+            let img = pdf.render(0, 400).unwrap();
+            assert_eq!((img.width, img.height), (400, 200));
+            // the middle is the blue rectangle (BGRA), a corner is white
+            let at = |x: u32, y: u32| &img.data[((y * img.width + x) * 4) as usize..][..3];
+            assert_eq!(at(200, 100), &[255, 0, 0]);
+            assert_eq!(at(2, 2), &[255, 255, 255]);
+            let _ = std::fs::remove_file(&p);
+            let bad = std::env::temp_dir().join(format!("rf-pdf-bad-{}.pdf", std::process::id()));
+            std::fs::write(&bad, b"%PDF-1.4 bozuk").unwrap();
+            let e = Pdf::open(&bad, None).err().unwrap();
+            assert_eq!(e.downcast_ref::<PdfError>(), Some(&PdfError::Unreadable));
+            let _ = std::fs::remove_file(&bad);
+        });
     }
 
     /// On a display scaled to 150 % the engine draws 1.4 times the width asked for: ask for less, so that the page comes out as wide
