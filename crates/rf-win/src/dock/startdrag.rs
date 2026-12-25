@@ -775,11 +775,11 @@ pub fn link_for(app: &App, cache: &Path) -> Option<PathBuf> {
     if !looks_packaged(&app.id) {
         return shortcut_of(app);
     }
-    let link = cache.join(format!("{}.lnk", link_file_name(&app.name, &app.id)));
+    let link = cached_link_path(cache, &app.name, &app.id);
     if link.is_file() {
         return Some(link);
     }
-    std::fs::create_dir_all(cache).ok()?;
+    std::fs::create_dir_all(link.parent()?).ok()?;
     match crate::shortcut::create_for_item(&link, &format!("shell:AppsFolder\\{}", app.id)) {
         Ok(()) => Some(link),
         Err(e) => {
@@ -795,6 +795,13 @@ pub fn link_file_name(name: &str, id: &str) -> String {
     let clean = |s: &str| s.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).collect::<String>().trim().trim_end_matches('.').to_string();
     let n = clean(name);
     if n.is_empty() { clean(id) } else { n }
+}
+
+/// Where the shortcut of a packaged app is kept in `cache`: in a folder named after the app's id, under its file name. Two apps can
+/// share a display name ("Calendar" from two packages), so the name alone must not pick the file: the id does. Pure.
+pub fn cached_link_path(cache: &Path, name: &str, id: &str) -> PathBuf {
+    let folder: String = id.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '!') { c } else { '_' }).collect();
+    cache.join(folder).join(format!("{}.lnk", link_file_name(name, id)))
 }
 
 /// Copies a shortcut into a folder of its own under `root` and returns the copy, named as the original. THE DRAG CARRIES THE COPY: a
@@ -1087,6 +1094,21 @@ mod tests {
         assert_eq!(link_file_name("Claude", "Claude_pzs8sxrjxfjjc!Claude"), "Claude");
         assert_eq!(link_file_name("Paint 3D: Edit?", "x!y"), "Paint 3D Edit");
         assert_eq!(link_file_name("  ...  ", "Microsoft.App_8wekyb3d8bbwe!App"), "Microsoft.App_8wekyb3d8bbwe!App", "nothing left of the name");
+    }
+
+    #[test]
+    fn two_packaged_apps_with_one_name_get_their_own_cached_shortcut() {
+        let cache = Path::new(r"C:\cache");
+        let a = cached_link_path(cache, "Calendar", "Vendor.One_abc!App");
+        let b = cached_link_path(cache, "Calendar", "Vendor.Two_xyz!App");
+        assert_ne!(a, b, "the same name must not pick the same file");
+        assert_eq!(a.file_name().unwrap(), "Calendar.lnk", "the file keeps the app's name");
+        assert_eq!(a.parent().unwrap().parent(), Some(cache), "kept under the cache folder");
+        // the same app asks for the same file again (so it is made once)
+        assert_eq!(a, cached_link_path(cache, "Calendar", "vendor.one_abc!app"), "ids compare without case");
+        // characters a folder name cannot take are replaced
+        let c = cached_link_path(cache, "X", r"we:ird\id");
+        assert!(!c.parent().unwrap().file_name().unwrap().to_string_lossy().contains([':', '\\']));
     }
 
     fn pin(id: &str) -> Pin {

@@ -73,3 +73,12 @@
 - `system.rs`: `POWERBROADCAST_SETTING` читається з довжиною, яку повертає ОС.
 
 Ще не переглянуто докладно: великі файли з логікою UI (`startdrag.rs`, `startpins.rs`, `ownpins.rs`, `tray_strip.rs`, `thin.rs`, `startpage.rs`) і більшість `rf-app/src/dock` (UI, стан, підписки). Для них потрібен окремий прохід.
+
+### Другий прохід: великі файли (продакшн-частина прочитана повністю)
+- `rf-win/src/dock/startdrag.rs`, `startpins.rs`, `ownpins.rs`, `tray_strip.rs`, `thin.rs`, `tray_order.rs`, `model.rs`: логіка перевірена (порядок, перенесення, папки, слайди, вибір ярлика, файли `*.json` з перенесенням у `.broken`, злиття іконок).
+- `pins.rs`: читання ярлика (`read_link`) і спільна перевірка GetPath/GetArguments/GetIconLocation: без знахідок.
+
+Виправлено (`crates/rf-win/src/dock/startdrag.rs`):
+- `link_for`: ярлик packaged-застосунку кешувався під його назвою (`кеш\Назва.lnk`). Два застосунки з однаковою назвою (різні пакети) ділили один файл, і друге перетягування давало ярлик першого. Тепер ярлик лежить у папці за id застосунку (`cached_link_path`), назва файлу не змінилась. Тест: `dock::startdrag::tests::two_packaged_apps_with_one_name_get_their_own_cached_shortcut`.
+
+Ще не переглянуто: `startpage.rs`, `preview.rs`, `size_live.rs`, `panel.rs`, `band_backdrop.rs`, `grow.rs`, решта `system.rs`, а також `rf-app/src/dock` (UI).
