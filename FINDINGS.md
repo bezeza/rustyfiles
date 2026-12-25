@@ -81,4 +81,6 @@
 Виправлено (`crates/rf-win/src/dock/startdrag.rs`):
 - `link_for`: ярлик packaged-застосунку кешувався під його назвою (`кеш\Назва.lnk`). Два застосунки з однаковою назвою (різні пакети) ділили один файл, і друге перетягування давало ярлик першого. Тепер ярлик лежить у папці за id застосунку (`cached_link_path`), назва файлу не змінилась. Тест: `dock::startdrag::tests::two_packaged_apps_with_one_name_get_their_own_cached_shortcut`.
 
-Ще не переглянуто: `startpage.rs`, `preview.rs`, `size_live.rs`, `panel.rs`, `band_backdrop.rs`, `grow.rs`, решта `system.rs`, а також `rf-app/src/dock` (UI).
+Третій прохід (продакшн-частина прочитана, знахідок немає): `panel.rs`, `size_live.rs`, `grow.rs`, `preview.rs`, `startpage.rs` (межі `clamp`, `Vec`-зрізи, таймери та черги). `band_backdrop.rs`: буфери пікселів і блокування `WINDOWS` (без вкладених захоплень). `system.rs`: ABM-повідомлення, `apply_other_bands`, `other_bar_proc`.
+
+Ще не переглянуто: решта `system.rs` (`run`, `wndproc` крім перевірених частин), `band_backdrop.rs` (малювання глас-шару), `rf-app/src/dock` (UI).
