@@ -224,9 +224,12 @@ fn resample(src: &Bgra, dw: u32, dh: u32) -> Vec<u8> {
 pub(crate) fn extract_resource(file: &Path, index: i32, px: u32) -> Option<Bgra> {
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, PrivateExtractIconsW};
     let w = crate::wide::wide(file);
+    // (the name with its closing NUL must fit: a cut name would name another file)
     let mut buf = [0u16; 260];
-    let n = w.len().min(buf.len() - 1);
-    buf[..n].copy_from_slice(&w[..n]);
+    if w.len() > buf.len() {
+        return None;
+    }
+    buf[..w.len()].copy_from_slice(&w);
     let mut icons = [HICON::default()];
     let got = unsafe { PrivateExtractIconsW(&buf, index, px as i32, px as i32, Some(&mut icons), None, 0) };
     if got == 0 || got == u32::MAX || icons[0].is_invalid() {
@@ -280,6 +283,18 @@ pub(super) fn window_icon(hwnd: isize, px: u32) -> Option<Bgra> {
     hicon_to_bgra(icon)
 }
 
+/// The biggest side of an icon the dock reads. Icons are at most 256 px; the bitmap of an icon another program set can be anything.
+const MAX_ICON_SIDE: u32 = 1024;
+
+/// The bytes of a 32-bit picture `w` x `h`, or `None` when it is empty or bigger than an icon the dock reads. Checked in `usize`, so a
+/// huge bitmap cannot wrap its size to a small buffer that the read would then write past.
+fn bitmap_bytes(w: u32, h: u32) -> Option<usize> {
+    if !(1..=MAX_ICON_SIDE).contains(&w) || !(1..=MAX_ICON_SIDE).contains(&h) {
+        return None;
+    }
+    Some(w as usize * h as usize * 4)
+}
+
 /// An `HICON` as straight-alpha BGRA at its own size. An icon without an alpha channel gets its transparency from its mask.
 pub(crate) fn hicon_to_bgra(icon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<Bgra> {
     use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, HGDIOBJ, ReleaseDC};
@@ -306,8 +321,12 @@ pub(crate) fn hicon_to_bgra(icon: windows::Win32::UI::WindowsAndMessaging::HICON
             return None;
         }
         let (w, h) = (bm.bmWidth as u32, bm.bmHeight as u32);
+        let Some(bytes) = bitmap_bytes(w, h) else {
+            free(&ii);
+            return None;
+        };
         let read = |bmp: windows::Win32::Graphics::Gdi::HBITMAP| -> Option<Vec<u8>> {
-            let mut data = vec![0u8; (w * h * 4) as usize];
+            let mut data = vec![0u8; bytes];
             let mut bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -343,6 +362,18 @@ pub(crate) fn hicon_to_bgra(icon: windows::Win32::UI::WindowsAndMessaging::HICON
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bitmap_is_read_only_within_icon_sizes() {
+        assert_eq!(bitmap_bytes(256, 256), Some(256 * 256 * 4));
+        assert_eq!(bitmap_bytes(MAX_ICON_SIDE, MAX_ICON_SIDE), Some(MAX_ICON_SIDE as usize * MAX_ICON_SIDE as usize * 4));
+        assert_eq!(bitmap_bytes(0, 16), None, "an empty picture");
+        assert_eq!(bitmap_bytes(16, 0), None, "an empty picture");
+        assert_eq!(bitmap_bytes(MAX_ICON_SIDE + 1, 16), None, "too wide");
+        // 65536 x 65536 x 4 wraps to 0 in 32 bits: it must not come out as a small buffer
+        assert_eq!(bitmap_bytes(65_536, 65_536), None);
+        assert_eq!(bitmap_bytes(u32::MAX, u32::MAX), None);
+    }
 
     fn solid(w: u32, h: u32, bgra: [u8; 4]) -> Bgra {
         Bgra { width: w, height: h, data: bgra.iter().copied().cycle().take((w * h * 4) as usize).collect() }
