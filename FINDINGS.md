@@ -13,14 +13,23 @@
 - Публічний спосіб: `StartMenu.exe -toggle` (`Src/StartMenu/StartMenu.cpp`, рядки 589–590 — розбір аргументів; 671–710 — якщо м'ютекс процесу вже існує, команда надсилає повідомлення `OpenShellMenu.StartMenuMsg` вікну панелі завдань з `MSG_TOGGLE`).
 - Обробка повідомлення: `Src/StartMenu/StartMenuDLL/StartMenuDLL.cpp`, ~рядки 3690–3700, функція `ToggleStartMenu` (рядок ~586).
 - Перевірка, що меню Open-Shell працює: вікно класу `OpenShellMenu.CStartHookWindow` з назвою `StartHookWindow` (`StartMenu.cpp`, рядок 708). Використано в цій зміні.
-- Шлях установки за замовчуванням: `%ProgramFiles%\Open-Shell\StartMenu.exe` (за замовчуванням установника; реєстровий ключ `HKLM\Software\OpenShell\OpenShell` не перевірявся).
+- Шлях установки: інсталятор пише його в `HKLM\SOFTWARE\OpenShell\OpenShell`, значення `Path` (`Src/Setup/Utility/ManualUninstall.cpp:191-196`). Якщо ключа немає, стандартна папка `%ProgramFiles%\Open-Shell` (`ManualUninstall.cpp:206`).
+- Вікно хука створює `StartMenu.exe` з класом `OpenShellMenu.CStartHookWindow` і назвою `StartHookWindow` (`StartMenu.cpp:725-731`). Ці самі параметри шукає `FindWindow` в `StartMenu.cpp:708`.
 
 ## Що зроблено (гілка `feature/openshell-start`)
-1. `crates/rf-win/src/dock/triggers.rs`: нові функції `openshell_exe()`, `openshell_running()`, `openshell_toggle()`. Вони запускають `StartMenu.exe -toggle` лише якщо файл є **і** запущене меню Open-Shell (вікно хука). Інакше повертають `false`.
+1. `crates/rf-win/src/dock/triggers.rs`: нові функції `openshell_exe()`, `openshell_running()`, `openshell_toggle()`. `openshell_exe()` спершу бере шлях із реєстру (`Path`), далі стандартну папку. `openshell_toggle()` запускає `StartMenu.exe -toggle` лише якщо файл є **і** запущене меню Open-Shell (вікно хука). Інакше повертає `false`.
 2. `crates/rf-app/src/dock/left.rs`, `press_start`: спершу спроба `openshell_toggle()`; якщо не вдалося, старе правило.
 3. `crates/rf-app/src/shell/keylayer.rs`, `GpuiActions::toggle_start`: та сама спроба на тап Win; якщо вдалося, повертає `true` (клавішу взято).
 
 Поведінка без Open-Shell не змінилася: `openshell_toggle()` повертає `false`, далі все як було.
+
+## Огляд коду (після першої версії зміни)
+- **Виправлено**: спершу перевірялася лише стандартна папка. Тепер читається реєстр `Path`, як у самого Open-Shell.
+- **Перевірено**: `StartTap` у `shell/keylayer.rs:173-182`. Якщо `toggle_start()` повертає `true`, Windows Start не викликається. Якщо `false`, спрацьовує `windows_start()`. Тобто при успішному відкритті Open-Shell Win-клавіша не відкриває Start Windows, а при помилці поведінка як раніше.
+- **Перевірено**: API `FindWindowW(...).is_ok_and(...)` і `windows_registry::LOCAL_MACHINE` відповідають тим, що вже використовуються в `seer.rs:57` і `compat.rs:180` (крейт `windows` 0.62).
+- **Обмеження**: `StartMenu.exe` з `-testsettings` або при натиснутому Shift (`StartMenu.cpp:641`) відкриває редактор налаштувань замість меню. Тап Win з Shift ця зміна не обходить.
+- **Обмеження**: `-toggle` працює, якщо Open-Shell відповідає своїй панелі завдань Explorer. Якщо rustyfiles замінює оболонку, це не перевірено.
+- **Обмеження**: коли `dock_own_start = false`, Win-клавішу обробляє Windows, а її перехоплює хук Open-Shell (зміна тут не потрібна).
 
 ## Що не вдалося / не перевірено
 - **Збірка й тести не запускалися.** На машині немає Rust (`cargo` не знайдено). Зміни перевірено лише читанням коду.

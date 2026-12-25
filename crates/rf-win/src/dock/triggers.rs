@@ -115,8 +115,17 @@ pub fn notification_center() -> bool {
     send(&notification_center_steps())
 }
 
-/// Open-Shell Menu's `StartMenu.exe`, from its default install folder (`%ProgramFiles%\Open-Shell`), if it is there.
+/// Open-Shell Menu's `StartMenu.exe`: the install folder its installer recorded (`HKLM\SOFTWARE\OpenShell\OpenShell`, value `Path`),
+/// else the default `%ProgramFiles%\Open-Shell`. None when neither has a `StartMenu.exe`.
 pub fn openshell_exe() -> Option<std::path::PathBuf> {
+    let recorded = windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\OpenShell\OpenShell")
+        .and_then(|k| k.get_string("Path"))
+        .ok()
+        .map(|p| std::path::PathBuf::from(p.trim()).join("StartMenu.exe"));
+    if let Some(exe) = recorded.filter(|e| e.is_file()) {
+        return Some(exe);
+    }
     let base = std::env::var_os("ProgramFiles")?;
     let exe = std::path::PathBuf::from(base).join("Open-Shell").join("StartMenu.exe");
     exe.is_file().then_some(exe)
