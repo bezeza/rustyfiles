@@ -366,6 +366,10 @@ struct GpuiActions<'a> {
 
 impl Actions for GpuiActions<'_> {
     fn toggle_start(&mut self) -> bool {
+        // Open-Shell Menu, when it is installed and running, takes the Windows key's tap (the same as the Start button)
+        if rf_win::dock::triggers::openshell_toggle() {
+            return true;
+        }
         let done = if self.cx.try_global::<Settings>().is_some_and(tap_opens_search) {
             // (HyperSearch stays closed over a full-screen program, issue 4248: the tap is given back to Windows there)
             if rf_win::dock::fullscreen::foreground_is_fullscreen() {

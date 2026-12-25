@@ -560,6 +560,10 @@ fn is_left_click(ev: &ClickEvent) -> bool {
 /// What a click on the Start button does on `mon`'s dock: our Start panel opens or closes, or (ours switched off) Windows' Start,
 /// by the Windows key. The screen's bottom-left corner does the same (`corners.rs`).
 pub(super) fn press_start(mon: MonId, cx: &mut App) {
+    // Open-Shell Menu, when it is installed and running, takes the Start button; otherwise the usual rule below
+    if rf_win::dock::triggers::openshell_toggle() {
+        return;
+    }
     if own_start(cx) {
         super::panel::toggle_start_on(mon, cx);
     } else {

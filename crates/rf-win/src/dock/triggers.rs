@@ -115,6 +115,31 @@ pub fn notification_center() -> bool {
     send(&notification_center_steps())
 }
 
+/// Open-Shell Menu's `StartMenu.exe`, from its default install folder (`%ProgramFiles%\Open-Shell`), if it is there.
+pub fn openshell_exe() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("ProgramFiles")?;
+    let exe = std::path::PathBuf::from(base).join("Open-Shell").join("StartMenu.exe");
+    exe.is_file().then_some(exe)
+}
+
+/// Whether a running Open-Shell Menu has its hook window (class `OpenShellMenu.CStartHookWindow`, created by its hook in Explorer).
+/// Only then is `StartMenu.exe -toggle` answered by the running menu: without it that command would start Open-Shell's hooks.
+pub fn openshell_running() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows::core::w;
+    unsafe { FindWindowW(w!("OpenShellMenu.CStartHookWindow"), w!("StartHookWindow")).is_ok_and(|h| !h.is_invalid()) }
+}
+
+/// Opens Open-Shell Menu's own menu (`StartMenu.exe -toggle`) when it is installed and running. False: not installed, not running,
+/// or the command could not start; then the caller keeps its own behaviour.
+pub fn openshell_toggle() -> bool {
+    let Some(exe) = openshell_exe() else { return false };
+    if !openshell_running() {
+        return false;
+    }
+    std::process::Command::new(exe).arg("-toggle").spawn().is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
