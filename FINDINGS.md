@@ -66,3 +66,10 @@
 - `extract_resource`: шлях довший за буфер мовчки обрізався, і `PrivateExtractIconsW` міг взяти інший файл. Тепер такий шлях повертає `None`.
 
 Тест: `dock::icons::tests::a_bitmap_is_read_only_within_icon_sizes`.
+
+Перевірено без знахідок (далі за шаблонами, по всьому доку):
+- `unwrap`/`expect`/`panic!` поза тестами: єдиний продакшн-виклик у `rf-win/src/dock/model.rs` (захищений перевіркою `is_none`); у `rf-app/src/dock` у продакшні `band_backdrop.rs` (`inputs.unwrap()` захищений `reconcile_stop_state`) і `icon_levels.rs` (`Levels::new` гарантує непорожній набір).
+- Сирі вказівники й `from_raw`: `startuser.rs` (буфер `u64` для `TOKEN_USER`), `ghost.rs` (розмір пікселів = `w*h`; вікно знищує `Drop`), `identity.rs` (перевірка меж `ProcessUserModelId`), `fullscreen.rs` (дескриптори процесів закриваються), `toastpos.rs`, `attention.rs`, `winmove.rs`, `startrecent.rs`, `calendar.rs`, `startdrag.rs`.
+- `system.rs`: `POWERBROADCAST_SETTING` читається з довжиною, яку повертає ОС.
+
+Ще не переглянуто докладно: великі файли з логікою UI (`startdrag.rs`, `startpins.rs`, `ownpins.rs`, `tray_strip.rs`, `thin.rs`, `startpage.rs`) і більшість `rf-app/src/dock` (UI, стан, підписки). Для них потрібен окремий прохід.
